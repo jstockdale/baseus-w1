@@ -177,6 +177,12 @@ PAGE = """<!doctype html>
  #motionbanner{display:none;background:#5b2a2f;color:#ffd9dc;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-weight:600}
  .mthumb{width:64px;height:36px;object-fit:cover;border-radius:4px;background:#000;vertical-align:middle;cursor:pointer}
  .mthumb:hover{outline:2px solid #3a4658}
+ #theater{display:none;background:#0d0f14;border-bottom:1px solid #262b36;padding:12px 16px}
+ #theater.show{display:block}
+ #theater .twrap{max-width:1600px;margin:0 auto}
+ #theater #snap{aspect-ratio:auto;max-height:74vh;object-fit:contain;cursor:default;border-radius:10px}
+ #theater .tbar{display:flex;gap:8px;align-items:center;margin-top:8px}
+ button.tbtn.on{background:#1d2742;border-color:#2f4473}
  #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:50;align-items:center;justify-content:center;padding:24px}
  #modal.show{display:flex}
  .modal-box{position:relative;max-width:min(1100px,95vw);max-height:92vh;background:#161922;border:1px solid #262b36;border-radius:12px;padding:12px}
@@ -188,12 +194,21 @@ PAGE = """<!doctype html>
 </style></head><body>
 <header><span class="dot" id="live"></span><h1 id="title">W1 Camera</h1><span class="muted" id="ip"></span>
  <span style="margin-left:auto" class="muted" id="clock"></span></header>
+<div id="theater"><div class="twrap">
+  <span id="theatermount"></span>
+  <div class="tbar">
+   <button onclick="fs('snap')" title="Full screen">⛶ Full screen</button>
+   <span style="margin-left:auto"></span>
+   <button class="tbtn" onclick="theater()">⤡ Exit theater</button>
+  </div>
+</div></div>
 <main>
  <div>
   <div class="card"><h2>Live</h2>
-   <img id="snap" alt="snapshot" onclick="theater()" title="click for theater view">
+   <span id="snaphome"><img id="snap" alt="snapshot" onclick="openTheater()" title="click for theater view"></span>
    <div class="row" style="margin-top:10px">
     <button id="livebtn" onclick="toggleLive()">▶ Live</button>
+    <button class="tbtn" id="theaterbtn" onclick="theater()" title="Expand across the top of the page">⤢ Theater</button>
     <button onclick="fs('snap')" title="Full screen">⛶</button>
     <button onclick="snap()">⟳ Refresh</button>
     <label><input type="checkbox" id="auto" checked> auto</label>
@@ -381,12 +396,20 @@ function fs(id){const el=document.getElementById(id);
  if(document.fullscreenElement){document.exitFullscreen()}
  else if(el.requestFullscreen){el.requestFullscreen()}
  else if(el.webkitRequestFullscreen){el.webkitRequestFullscreen()}}
-function theater(){const img=document.getElementById('modalimg');
- img.src=(LIVE?'/api/stream?t=':'/api/snapshot?t=')+Date.now();
- document.getElementById('modalcap').textContent=LIVE?'Live stream':'Snapshot — hit ▶ Live for live video, or ⛶ for full screen';
- document.getElementById('modalclip').innerHTML='';
- document.getElementById('modal').classList.add('show')}
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+function openTheater(){if(!document.getElementById('theater').classList.contains('show'))theater()}
+function theater(){
+ const t=document.getElementById('theater'),snap=document.getElementById('snap'),btn=document.getElementById('theaterbtn');
+ if(t.classList.contains('show')){
+  document.getElementById('snaphome').appendChild(snap);
+  t.classList.remove('show');btn.classList.remove('on');btn.textContent='⤢ Theater';
+ }else{
+  document.getElementById('theatermount').appendChild(snap);
+  t.classList.add('show');btn.classList.add('on');btn.textContent='⤡ Exit theater';
+  window.scrollTo({top:0,behavior:'smooth'});
+ }}
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;
+ if(document.getElementById('modal').classList.contains('show'))closeModal();
+ else if(document.getElementById('theater').classList.contains('show'))theater();});
 function tick(){document.getElementById('clock').textContent=new Date().toLocaleTimeString()}
 snap();load();loadAudit();loadRecs();loadMotion();tick();
 setInterval(tick,1000);
