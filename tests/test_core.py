@@ -135,3 +135,87 @@ def test_mjpeg_stream_splits_multipart_frames(home, monkeypatch):
         assert p.startswith(b"--w1frame")
         assert b"Content-Type: image/jpeg" in p
         assert jpg in p
+
+
+class SeedDev:
+    """A fake tinytuya device whose datapoints can be seeded and written."""
+    def __init__(self, dps):
+        self._dps = dict(dps)
+        self.sets = []
+
+    def set_value(self, dp, v):
+        self.sets.append((dp, v))
+        self._dps[dp] = v
+        return {"dps": {dp: v}}
+
+    def status(self):
+        return {"dps": self._dps}
+
+
+def test_set_setting_json_preserves_other_keys(home, monkeypatch):
+    dev = SeedDev({"241": '{"mic_switch": true, "pre_record": true, "time_format": 0}'})
+    monkeypatch.setattr(core, "_dev", lambda camera="": (dev, core.load_cameras()["w1"]))
+    v, ok = core.set_setting("mic", "off")
+    assert v is False and ok is True
+    dp, written = dev.sets[-1]
+    assert dp == "241"
+    blob = json.loads(written)
+    assert blob["mic_switch"] is False
+    assert blob["pre_record"] is True and blob["time_format"] == 0  # untouched
+
+
+def test_set_setting_action_reboot(home, monkeypatch):
+    dev = SeedDev({})
+    monkeypatch.setattr(core, "_dev", lambda camera="": (dev, core.load_cameras()["w1"]))
+    v, ok = core.set_setting("reboot", "on")
+    assert v is True and dev.sets[-1] == ("162", True)
+
+
+def test_set_setting_osd_is_str(home, monkeypatch):
+    dev = SeedDev({})
+    monkeypatch.setattr(core, "_dev", lambda camera="": (dev, core.load_cameras()["w1"]))
+    core.set_setting("osd", "1")
+    assert dev.sets[-1] == ("240", "1")
+
+
+def test_status_decodes_blobs_and_sd(home, monkeypatch):
+    dps = {"241": '{"mic_switch": true}',
+           "247": '{"pet_detection": true, "vehicle_detection": false}',
+           "109": "62320912|28246992|34073920", "110": 1, "106": "2"}
+    monkeypatch.setattr(core, "_dev", lambda camera="": (SeedDev(dps), core.load_cameras()["w1"]))
+    s = core.status()
+    assert s["mic"] is True
+    assert s["pet_detection"] is True and s["vehicle_detection"] is False
+    assert s["motion_sensitivity"] == "2"
+    assert s["sd"]["total_gb"] == 59.4 and s["sd"]["free_gb"] == 32.5
+
+
+def test_motion_score_stream(home, monkeypatch):
+    frames = b"\x00\x00\x00\x00" + b"\xff\xff\xff\xff" + b"\xff\xff\xff\xff"  # 3x (2x2)
+
+    class FakeStdout:
+        def __init__(self, d):
+            self.d, self.i = d, 0
+
+        def read(self, n):
+            if self.i >= len(self.d):
+                return b""
+            chunk = self.d[self.i:self.i + n]
+            self.i += n
+            return chunk
+
+    class FakePopen:
+        def __init__(self, *a, **k):
+            self.stdout = FakeStdout(frames)
+
+        def kill(self):
+            pass
+
+        def wait(self):
+            pass
+
+    monkeypatch.setattr(core, "_dev", lambda camera="": (SeedDev({}), core.load_cameras()["w1"]))
+    monkeypatch.setattr(core, "_ensure_rtsp", lambda d, c: None)
+    monkeypatch.setattr(core.subprocess, "Popen", FakePopen)
+    scores = list(core.motion_score_stream(w=2, h=2))
+    assert scores == [1.0, 0.0]   # black->white = max diff, then no change

@@ -21,16 +21,37 @@ CONFIG = os.environ.get("W1_CAMERAS", os.path.join(BASE, "cameras.json"))
 AUDIT = os.path.join(BASE, "audit.log")
 RECDIR = os.path.join(BASE, "recordings")
 
-# friendly setting name -> (datapoint index, type)
+# friendly setting name -> (datapoint index, type). type drives coercion:
+# bool (on/off), int, or str (enum value passed through verbatim).
 SETTINGS = {
-    "privacy": ("105", bool),      # lens privacy
-    "led": ("101", bool),          # status indicator LED
-    "flip": ("103", bool),         # image flip
-    "nightvision": ("124", str),   # auto | ir_mode | color_mode
-    "motion": ("134", bool),       # motion detection
-    "recording": ("150", bool),    # SD recording
-    "siren": ("159", bool),        # siren
-    "volume": ("160", int),        # 1..100
+    "privacy": ("105", bool),            # lens privacy
+    "led": ("101", bool),                # status indicator LED
+    "flip": ("103", bool),               # image flip
+    "nightvision": ("124", str),         # auto|ir_mode|color_mode (firmware no-op on this unit)
+    "motion": ("134", bool),             # motion detection master switch
+    "recording": ("150", bool),          # SD recording
+    "siren": ("159", bool),              # siren
+    "volume": ("160", int),              # speaker volume 1..100
+    "motion_sensitivity": ("106", str),  # 0|1|2 = low|medium|high
+    "record_mode": ("151", str),         # 1=event, 2=continuous
+    "humanoid_filter": ("170", bool),    # only trigger on people
+    "siren_volume": ("195", int),        # siren loudness 0..100
+    "object_outline": ("198", bool),     # draw detection boxes on the video
+    "osd": ("240", str),                 # "0"/"1" timestamp overlay
+    "motion_zones": ("168", bool),       # motion detection zones on/off
+    "auto_delete_day": ("249", int),     # auto-delete clips after N days (-1 = off)
+}
+# settings stored as one key inside a JSON-blob datapoint (read-modify-write,
+# so the other keys in the blob are preserved).
+JSON_SETTINGS = {
+    "mic": ("241", "mic_switch"),                      # microphone
+    "pet_detection": ("247", "pet_detection"),         # AI pet detection
+    "vehicle_detection": ("247", "vehicle_detection"),  # AI vehicle detection
+}
+# one-shot actions: writing True triggers them (no persistent state).
+ACTIONS = {
+    "reboot": "162",      # device_restart
+    "format_sd": "111",   # ERASES the SD card
 }
 NIGHTVISION = ["auto", "ir_mode", "color_mode"]
 RTSP_DP = "250"
@@ -171,6 +192,38 @@ def mjpeg_stream(camera="", fps=8, height=720, boundary="w1frame"):
         p.wait()
 
 
+def motion_score_stream(camera="", fps=4, w=160, h=90):
+    """Yield a 0..1 motion score per sampled frame — the mean absolute pixel
+    difference between consecutive tiny grayscale frames of the live stream.
+    Cheap enough to run continuously (one ffmpeg, ~14k bytes/frame). The ffmpeg
+    process is killed when the generator is closed."""
+    d, c = _dev(camera)
+    _ensure_rtsp(d, c)
+    url = rtsp_url(c)
+    n = w * h
+    p = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+         "-an", "-vf", f"fps={fps},scale={w}:{h},format=gray", "-f", "rawvideo", "pipe:1"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+    )
+    prev = None
+    buf = b""
+    try:
+        while True:
+            chunk = p.stdout.read(n)
+            if not chunk:
+                break
+            buf += chunk
+            while len(buf) >= n:
+                frame, buf = buf[:n], buf[n:]
+                if prev is not None:
+                    yield sum(abs(a - b) for a, b in zip(frame, prev)) / (n * 255)
+                prev = frame
+    finally:
+        p.kill()
+        p.wait()
+
+
 def record_clip(seconds=10, camera=""):
     seconds = max(1, min(int(seconds), 300))
     d, c = _dev(camera)
@@ -196,6 +249,24 @@ def record_clip(seconds=10, camera=""):
     return path, size
 
 
+def _json_dp(dps, dp, key, default=None):
+    try:
+        return json.loads(dps.get(dp) or "{}").get(key, default)
+    except (ValueError, TypeError):
+        return default
+
+
+def _sd_info(dps):
+    out = {"status": dps.get("110")}
+    try:
+        total, used, free = (int(x) for x in str(dps.get("109")).split("|"))  # KB
+        out.update(total_gb=round(total / 1048576, 1), used_gb=round(used / 1048576, 1),
+                   free_gb=round(free / 1048576, 1))
+    except (ValueError, AttributeError):
+        pass
+    return out
+
+
 def status(camera=""):
     d, c = _dev(camera)
     dps = d.status().get("dps", {})
@@ -205,21 +276,49 @@ def status(camera=""):
         "privacy": dps.get("105"), "led": dps.get("101"), "flip": dps.get("103"),
         "nightvision": dps.get("124"), "motion": dps.get("134"),
         "recording": dps.get("150"), "siren": dps.get("159"), "volume": dps.get("160"),
+        "motion_sensitivity": dps.get("106"), "record_mode": dps.get("151"),
+        "humanoid_filter": dps.get("170"), "siren_volume": dps.get("195"),
+        "object_outline": dps.get("198"), "osd": dps.get("240"),
+        "motion_zones": dps.get("168"), "auto_delete_day": dps.get("249"),
+        "mic": _json_dp(dps, "241", "mic_switch"),
+        "pet_detection": _json_dp(dps, "247", "pet_detection"),
+        "vehicle_detection": _json_dp(dps, "247", "vehicle_detection"),
+        "sd": _sd_info(dps),
         "rtsp_enabled": bool(cfg.get("enabled")), "rtsp_url": rtsp_url(c),
     }
 
 
+def _truthy(value):
+    return str(value).strip().lower() in ("on", "true", "1", "yes")
+
+
 def set_setting(setting, value, camera=""):
+    d, _ = _dev(camera)
+    # one-shot actions (reboot, format): writing True triggers them
+    if setting in ACTIONS:
+        r = d.set_value(ACTIONS[setting], True)
+        return True, isinstance(r, dict)
+    # a key inside a JSON-blob datapoint: read-modify-write, preserving other keys
+    if setting in JSON_SETTINGS:
+        dp, key = JSON_SETTINGS[setting]
+        cur = d.status().get("dps", {}).get(dp)
+        try:
+            blob = json.loads(cur) if cur else {}
+        except (ValueError, TypeError):
+            blob = {}
+        blob[key] = _truthy(value)
+        r = d.set_value(dp, json.dumps(blob))
+        return blob[key], isinstance(r, dict)
     if setting not in SETTINGS:
-        raise ValueError(f"unknown setting '{setting}'. known: {', '.join(SETTINGS)}")
+        known = list(SETTINGS) + list(JSON_SETTINGS) + list(ACTIONS)
+        raise ValueError(f"unknown setting '{setting}'. known: {', '.join(known)}")
     dp, typ = SETTINGS[setting]
     if typ is bool:
-        v = str(value).strip().lower() in ("on", "true", "1", "yes")
+        v = _truthy(value)
     elif typ is int:
         v = int(value)
     else:
-        v = value
-    d, _ = _dev(camera)
+        v = str(value)
     r = d.set_value(dp, v)
     return v, isinstance(r, dict)
 

@@ -6,14 +6,105 @@ set W1_WEB_HOST=0.0.0.0 to expose on the LAN (add your own auth/firewall first).
 All actions go through w1_core (the same code the MCP server uses) and are written
 to the shared audit log with source="web".
 """
+import collections
+import datetime
 import os
 import subprocess
+import threading
+import time
 
 from flask import Flask, Response, abort, jsonify, request, send_file
 
 import w1_core as core
 
 app = Flask(__name__)
+
+# ---- Local motion monitor -------------------------------------------------
+# The camera's own motion events don't surface locally without the cloud, so we
+# watch the stream ourselves (frame differencing) and, on motion, flash the
+# dashboard, log the event with a thumbnail, and optionally record a clip.
+MOTIONDIR = os.path.join(core.BASE, "motion")
+# Mean-abs-diff thresholds, calibrated to this camera: a static scene's ambient
+# sensor noise tops out ~0.002, so even "high" sits ~4x above the noise floor.
+THRESHOLDS = {"low": 0.050, "medium": 0.020, "high": 0.008}
+
+
+class MotionMonitor:
+    def __init__(self):
+        self.thread = None
+        self.running = False
+        self.auto_record = False
+        self.sensitivity = "medium"
+        self.cooldown_s = 15
+        self.last_score = 0.0
+        self.error = ""
+        self.events = collections.deque(maxlen=50)
+
+    def state(self):
+        return {
+            "running": self.running, "auto_record": self.auto_record,
+            "sensitivity": self.sensitivity, "last_score": round(self.last_score, 3),
+            "error": self.error, "events": list(self.events),
+        }
+
+    def start(self, auto_record=False, sensitivity="medium"):
+        self.stop()
+        self.auto_record = bool(auto_record)
+        self.sensitivity = sensitivity if sensitivity in THRESHOLDS else "medium"
+        self.error = ""
+        self.running = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.running = False
+        t = self.thread
+        if t and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=5)
+        self.thread = None
+
+    def _loop(self):
+        threshold = THRESHOLDS[self.sensitivity]
+        next_ok = 0.0
+        try:
+            for score in core.motion_score_stream():
+                if not self.running:
+                    break
+                self.last_score = score
+                now = time.time()
+                if score >= threshold and now >= next_ok:
+                    next_ok = now + self.cooldown_s
+                    self._on_motion(score)
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e)
+            core.write_audit("motion_monitor", {}, False, f"stopped: {e}", "web")
+        self.running = False
+
+    def _on_motion(self, score):
+        ts = datetime.datetime.now()
+        ev = {"ts": ts.isoformat(timespec="seconds"), "score": round(score, 3),
+              "thumb": None, "clip": None}
+        try:
+            os.makedirs(MOTIONDIR, exist_ok=True)
+            name = f"motion-{ts.strftime('%Y%m%d-%H%M%S')}.jpg"
+            with open(os.path.join(MOTIONDIR, name), "wb") as fh:
+                fh.write(core.snapshot_bytes())
+            ev["thumb"] = name
+        except Exception:  # noqa: BLE001
+            pass
+        if self.auto_record:
+            try:
+                path, _ = core.record_clip(8)
+                ev["clip"] = os.path.basename(path)
+            except Exception as e:  # noqa: BLE001
+                ev["clip"] = f"error: {e}"
+        self.events.appendleft(ev)
+        got_clip = ev["clip"] and not str(ev["clip"]).startswith("error")
+        core.write_audit("motion", {"score": round(score, 3)}, True,
+                         "motion detected" + (f" + clip {ev['clip']}" if got_clip else ""), "web")
+
+
+monitor = MotionMonitor()
 
 # Recordings are HEVC in a Matroska (.mkv) container — great for archival, but
 # browsers can't play them. For in-browser playback we transcode on demand to
@@ -75,6 +166,15 @@ PAGE = """<!doctype html>
  .bad{color:#f87171}.ok{color:#8b93a1}.src{color:#6b7280}
  a{color:#60a5fa}
  .muted{color:#6b7280;font-size:12px}
+ label{display:inline-flex;align-items:center;gap:6px}
+ details.adv{border-top:1px solid #262b36;padding-top:10px}
+ details.adv summary{cursor:pointer;color:#8b93a1;font-size:11px;letter-spacing:.06em;text-transform:uppercase;user-select:none}
+ .danger{border-top:1px solid #3a2328;margin-top:12px;padding-top:10px}
+ .danger .muted{color:#b06b72}
+ button.dz{background:#2a1618;border-color:#5b2a2f;color:#f3b0b0}
+ button.dz:hover{background:#3a1d20}
+ #motionbanner{display:none;background:#5b2a2f;color:#ffd9dc;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-weight:600}
+ .mthumb{width:64px;height:36px;object-fit:cover;border-radius:4px;background:#000;vertical-align:middle}
 </style></head><body>
 <header><span class="dot" id="live"></span><h1 id="title">W1 Camera</h1><span class="muted" id="ip"></span>
  <span style="margin-left:auto" class="muted" id="clock"></span></header>
@@ -97,19 +197,54 @@ PAGE = """<!doctype html>
    <div class="muted" id="playmsg" style="margin-bottom:8px"></div>
    <table id="recs"><tbody></tbody></table>
   </div>
+  <div class="card" style="margin-top:16px"><h2>Motion monitor</h2>
+   <div id="motionbanner"></div>
+   <div class="row">
+    <button id="monbtn" onclick="toggleMon()">● Start monitoring</button>
+    <label><input type="checkbox" id="monrec"> auto-record</label>
+    <label>sensitivity
+     <select id="monsens"><option value="low">low</option><option value="medium" selected>medium</option><option value="high">high</option></select></label>
+   </div>
+   <div class="muted" id="monstat" style="margin-top:6px"></div>
+   <table id="motion" style="margin-top:10px"><tbody></tbody></table>
+  </div>
  </div>
  <div>
   <div class="card"><h2>Status</h2><div class="grid" id="status"></div></div>
   <div class="card" style="margin-top:16px"><h2>Controls</h2>
    <div class="row" id="toggles"></div>
    <div class="row" style="margin-top:10px">
-    <span>Night vision:</span>
-    <select id="nv" onchange="setv('nightvision', this.value)">
-     <option>auto</option><option>ir_mode</option><option>color_mode</option></select>
-    <span style="margin-left:14px">Volume:</span>
-    <input type="range" id="vol" min="1" max="100" onchange="setv('volume', this.value)">
-    <span id="volv" class="muted"></span>
+    <label>Night vision
+     <select id="nv" onchange="setv('nightvision', this.value)">
+      <option value="auto">auto</option><option value="ir_mode">IR</option><option value="color_mode">full color</option></select></label>
+    <span class="muted" title="This unit's firmware ignores night-vision mode changes — it runs auto only.">ⓘ auto-only</span>
+    <label style="margin-left:10px">Sensitivity
+     <select id="msens" onchange="setv('motion_sensitivity', this.value)">
+      <option value="0">low</option><option value="1">medium</option><option value="2">high</option></select></label>
+    <label style="margin-left:10px">Record
+     <select id="rmode" onchange="setv('record_mode', this.value)">
+      <option value="1">event</option><option value="2">continuous</option></select></label>
    </div>
+   <div class="row" style="margin-top:10px">
+    <label>Speaker <input type="range" id="vol" min="1" max="100" onchange="setv('volume', this.value)"><span id="volv" class="muted"></span></label>
+    <label style="margin-left:14px">Siren vol <input type="range" id="svol" min="0" max="100" onchange="setv('siren_volume', this.value)"><span id="svolv" class="muted"></span></label>
+   </div>
+   <details class="adv" style="margin-top:12px"><summary>Advanced</summary>
+    <div class="row" id="advtoggles" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:10px">
+     <label>Auto-delete clips
+      <select id="adel" onchange="setv('auto_delete_day', this.value)">
+       <option value="-1">off</option><option value="7">7 days</option><option value="30">30 days</option><option value="60">60 days</option></select></label>
+     <span class="muted" id="sdinfo" style="margin-left:14px"></span>
+    </div>
+    <div class="danger">
+     <span class="muted">Danger zone</span>
+     <div class="row" style="margin-top:6px">
+      <button class="dz" onclick="reboot()">⟲ Reboot camera</button>
+      <button class="dz" onclick="formatSd()">⌫ Format SD card</button>
+     </div>
+    </div>
+   </details>
   </div>
   <div class="card" style="margin-top:16px"><h2>Audit log</h2>
    <table id="audit"><thead><tr><th>time</th><th>src</th><th>command</th><th>result</th></tr></thead><tbody></tbody></table>
@@ -117,9 +252,14 @@ PAGE = """<!doctype html>
  </div>
 </main>
 <script>
-const TOGGLES=[["privacy","Privacy"],["led","LED"],["flip","Flip"],["motion","Motion"],
- ["recording","Record"],["siren","Siren"],["rtsp_enabled","Local RTSP"]];
+const TOGGLES=[["privacy","Privacy"],["mic","Mic"],["led","LED"],["flip","Flip"],["motion","Motion"],
+ ["recording","Record"],["siren","Siren"],["humanoid_filter","Human only"],["object_outline","Outline"],["rtsp_enabled","Local RTSP"]];
+const ADV_TOGGLES=[["osd","Timestamp"],["motion_zones","Motion zones"],["pet_detection","AI pet"],["vehicle_detection","AI vehicle"]];
 let S={};
+function isOn(k){if(k==='rtsp_enabled')return S.rtsp_enabled===true;if(k==='osd')return S.osd==='1'||S.osd===1;return S[k]===true}
+function renderToggles(id,list){const t=document.getElementById(id);t.innerHTML='';
+ for(const [k,lbl] of list){const on=isOn(k);
+  t.innerHTML+=`<button class="${on?'on':''}" onclick="toggle('${k}',${!on})">${lbl}: ${on?'on':'off'}</button>`}}
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function fmt(v){return v===true?"on":v===false?"off":(v==null?"—":v)}
 async function load(){
@@ -132,18 +272,28 @@ async function load(){
    ["recording","Recording"],["siren","Siren"],["volume","Volume"],["led","Status LED"],["flip","Flip"],
    ["rtsp_enabled","Local RTSP"]]){
    g.innerHTML+=`<b>${lbl}</b><span>${fmt(S[k])}</span>`}
- const t=document.getElementById('toggles');t.innerHTML='';
- for(const [k,lbl] of TOGGLES){
-   const on=S[k]===true; const api=(k==='rtsp_enabled')?'rtsp':'set'; const name=(k==='rtsp_enabled')?'':k;
-   t.innerHTML+=`<button class="${on?'on':''}" onclick="toggle('${k}',${!on})">${lbl}: ${on?'on':'off'}</button>`}
- document.getElementById('nv').value=S.nightvision||'auto';
- document.getElementById('vol').value=S.volume||50;document.getElementById('volv').textContent=(S.volume||'')+'%';
+ renderToggles('toggles',TOGGLES);
+ renderToggles('advtoggles',ADV_TOGGLES);
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v};
+ set('nv',S.nightvision||'auto');
+ set('msens',S.motion_sensitivity??'1');
+ set('rmode',S.record_mode??'1');
+ set('adel',String(S.auto_delete_day??-1));
+ set('vol',S.volume||50);document.getElementById('volv').textContent=(S.volume||'')+'%';
+ set('svol',S.siren_volume??0);document.getElementById('svolv').textContent=(S.siren_volume??0)+'%';
+ const sd=S.sd||{};document.getElementById('sdinfo').textContent=sd.total_gb?`SD: ${sd.free_gb} GB free of ${sd.total_gb} GB`:'SD: n/a';
 }
 async function toggle(k,val){
  if(k==='rtsp_enabled'){await j('/api/rtsp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:val})})}
+ else if(k==='osd'){await setv('osd',val?'1':'0')}
  else{await setv(k,val?'on':'off')}
  load()}
 async function setv(setting,value){await j('/api/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({setting,value})});load();loadAudit()}
+async function reboot(){if(!confirm('Reboot the camera now? It will go offline for ~30 seconds.'))return;
+ await setv('reboot','on');alert('Reboot command sent.')}
+async function formatSd(){if(!confirm('FORMAT the SD card? This permanently ERASES all footage on the card and cannot be undone.'))return;
+ if(!confirm('Really format? All recordings on the SD card will be erased.'))return;
+ await setv('format_sd','on');alert('Format command sent.')}
 let LIVE=false;
 function snap(){if(LIVE)return;document.getElementById('snap').src='/api/snapshot?t='+Date.now()}
 function toggleLive(){
@@ -175,11 +325,30 @@ async function loadRecs(){const r=await j('/api/recordings');const b=document.qu
  for(const f of r){b.innerHTML+=`<tr><td>${f.name}</td>`+
    `<td class="muted">${Math.round(f.size/1024)} KB</td><td class="muted">${(f.mtime||'').replace('T',' ').slice(5)}</td>`+
    `<td><button onclick="play('${f.name}')">▶ Play</button> <a href="/recordings/${encodeURIComponent(f.name)}" title="download original .mkv">⬇</a></td></tr>`}}
+let MON=false,_lastMotion=null,_bt=null;
+function flashBanner(msg){const el=document.getElementById('motionbanner');el.textContent='⚠ '+msg;el.style.display='block';clearTimeout(_bt);_bt=setTimeout(()=>{el.style.display='none'},8000)}
+async function loadMotion(){let m;try{m=await j('/api/motion')}catch(e){return}
+ MON=m.running;const b=document.getElementById('monbtn');
+ b.textContent=MON?'■ Stop monitoring':'● Start monitoring';b.classList.toggle('on',MON);
+ document.getElementById('monstat').textContent=MON?('watching · last score '+(m.last_score??0)):(m.error?('stopped: '+m.error):'off');
+ const evs=m.events||[];
+ if(evs.length){const latest=evs[0].ts;
+  if(_lastMotion&&latest!==_lastMotion&&MON)flashBanner('Motion detected at '+latest.replace('T',' ').slice(11));
+  _lastMotion=latest}
+ document.querySelector('#motion tbody').innerHTML=evs.length?evs.map(e=>`<tr>`+
+  `<td>${e.thumb?`<img class="mthumb" src="/motion/${e.thumb}">`:''}</td>`+
+  `<td>${(e.ts||'').replace('T',' ').slice(11)}<div class="muted">score ${e.score}</div></td>`+
+  `<td>${e.clip?(String(e.clip).startsWith('error')?`<span class="bad">no clip</span>`:`<button onclick="play('${e.clip}')">▶</button> <a href="/recordings/${encodeURIComponent(e.clip)}">⬇</a>`):''}</td>`+
+  `</tr>`).join(''):'<tr><td class="muted">no events yet</td></tr>'}
+async function toggleMon(){
+ const body=MON?{enable:false}:{enable:true,auto_record:document.getElementById('monrec').checked,sensitivity:document.getElementById('monsens').value};
+ await j('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ loadMotion();loadAudit()}
 function tick(){document.getElementById('clock').textContent=new Date().toLocaleTimeString()}
-snap();load();loadAudit();loadRecs();tick();
+snap();load();loadAudit();loadRecs();loadMotion();tick();
 setInterval(tick,1000);
 setInterval(()=>{if(document.getElementById('auto').checked)snap()},12000);
-setInterval(load,15000);setInterval(loadAudit,8000);
+setInterval(load,15000);setInterval(loadAudit,8000);setInterval(loadMotion,5000);
 </script></body></html>"""
 
 
@@ -260,6 +429,37 @@ def api_audit():
 @app.get("/api/recordings")
 def api_recordings():
     return jsonify(core.recordings())
+
+
+@app.get("/api/motion")
+def api_motion():
+    return jsonify(monitor.state())
+
+
+@app.post("/api/motion")
+def api_motion_set():
+    b = _body()
+    on = str(b.get("enable")).strip().lower() in ("1", "true", "on", "yes")
+    if on:
+        monitor.start(
+            auto_record=str(b.get("auto_record")).strip().lower() in ("1", "true", "on", "yes"),
+            sensitivity=b.get("sensitivity", "medium"),
+        )
+        core.write_audit("motion_monitor",
+                         {"auto_record": monitor.auto_record, "sensitivity": monitor.sensitivity},
+                         True, "monitoring started", "web")
+    else:
+        monitor.stop()
+        core.write_audit("motion_monitor", {}, True, "monitoring stopped", "web")
+    return jsonify(monitor.state())
+
+
+@app.get("/motion/<path:name>")
+def motion_thumb(name):
+    p = os.path.join(MOTIONDIR, os.path.basename(name))
+    if not os.path.isfile(p):
+        abort(404)
+    return send_file(p, mimetype="image/jpeg")
 
 
 @app.get("/recordings/<path:name>")

@@ -95,3 +95,38 @@ def test_playable_transcodes_then_caches(tmp_path, monkeypatch):
     assert len(calls) == 1
 
     assert web._playable("ghost.mkv") is None    # missing source
+
+
+def test_motion_status_default_off(client):
+    body = client.get("/api/motion").get_json()
+    assert body["running"] is False
+    assert body["events"] == []
+
+
+def test_motion_start_then_stop(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(web.monitor, "start", lambda **k: calls.append(("start", k)))
+    monkeypatch.setattr(web.monitor, "stop", lambda: calls.append(("stop",)))
+    monkeypatch.setattr(core, "write_audit", lambda *a, **k: None)
+    client.post("/api/motion", json={"enable": True, "sensitivity": "high", "auto_record": True})
+    client.post("/api/motion", json={"enable": False})
+    kinds = [c[0] for c in calls]
+    assert "start" in kinds and "stop" in kinds
+
+
+def test_motion_thumb_404(client):
+    assert client.get("/motion/nope.jpg").status_code == 404
+
+
+def test_on_motion_builds_event_with_thumb_and_clip(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "MOTIONDIR", str(tmp_path))
+    monkeypatch.setattr(core, "snapshot_bytes", lambda camera="": b"\xff\xd8jpg\xff\xd9")
+    monkeypatch.setattr(core, "record_clip", lambda secs: ("/rec/w1-clip.mkv", 1234))
+    monkeypatch.setattr(core, "write_audit", lambda *a, **k: None)
+    m = web.MotionMonitor()
+    m.auto_record = True
+    m._on_motion(0.42)
+    ev = m.events[0]
+    assert ev["score"] == 0.42
+    assert ev["thumb"] and os.path.exists(os.path.join(str(tmp_path), ev["thumb"]))
+    assert ev["clip"] == "w1-clip.mkv"

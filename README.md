@@ -17,9 +17,14 @@ Linux — stream, control, record, and co-work on the video with an AI assistant
   camera: `camera_snapshot`, `camera_record`, `camera_status`, `camera_set`, `camera_rtsp`,
   `list_cameras`. See [`docs/mcp.md`](docs/mcp.md).
 - **Web dashboard** (`w1_web.py`) — a live view (snapshot or a true **MJPEG live stream** that plays
-  in any browser), status, control buttons, recordings with **in-browser playback** (recordings are
-  archived as HEVC `.mkv` and transcoded to H.264 MP4 on demand for Chrome/Firefox), and the shared
-  command audit log. Served on `http://localhost:8099`.
+  in any browser), full camera controls (privacy, mic, motion sensitivity, record mode,
+  human/pet/vehicle detection, siren, volume, SD card info — plus reboot and format behind a guarded
+  Advanced panel), recordings with **in-browser playback** (archived as HEVC `.mkv`, transcoded to
+  H.264 MP4 on demand for Chrome/Firefox), and the shared command audit log. Served on
+  `http://localhost:8099`.
+- **Local motion monitoring** — the dashboard watches the stream itself (frame differencing) and, on
+  motion, flashes an alert, logs the event with a thumbnail, and can auto-record a clip — all with no
+  cloud and no phone app.
 
 ![The web dashboard: live view, camera status, control toggles, recordings with inline playback, and the MCP/web command audit log](docs/img/dashboard.png)
 
