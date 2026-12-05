@@ -1,0 +1,18 @@
+{
+  "cameras": [
+    {
+      "name": "w1",
+      "label": "W1 Window Camera",
+      "ip": "192.168.1.91",
+      "device_id": "<tuya device id>",
+      "local_key": "<tuya local_key — from: scripts/tuya_cloud.py devices>",
+      "version": 3.5,
+      "rtsp_path": "axstream0",
+      "rtsp_port": 8554,
+      "rtsp_user": "w1cam",
+      "rtsp_pass": "<generated — enforced by the MediaMTX proxy, NOT by the camera>",
+      "proxy_port": 8555,
+      "proxy_path": "w1"
+    }
+  ]
+}

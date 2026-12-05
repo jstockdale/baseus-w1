@@ -1,0 +1,13 @@
+[Unit]
+Description=Baseus W1 web dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/home/ubuntu/.local/share/baseus-w1/venv/bin/python /home/ubuntu/.local/share/baseus-w1/w1_web.py
+WorkingDirectory=/home/ubuntu/.local/share/baseus-w1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

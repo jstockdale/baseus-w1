@@ -1,0 +1,13 @@
+[Unit]
+Description=Baseus W1 authenticated RTSP proxy (MediaMTX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/home/ubuntu/.local/share/baseus-w1/mediamtx/mediamtx /home/ubuntu/.local/share/baseus-w1/mediamtx/mediamtx.yml
+WorkingDirectory=/home/ubuntu/.local/share/baseus-w1/mediamtx
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

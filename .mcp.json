@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "baseus-w1": {
+      "command": "/home/ubuntu/.local/share/baseus-w1/venv/bin/python",
+      "args": ["w1_mcp.py"]
+    }
+  }
+}
