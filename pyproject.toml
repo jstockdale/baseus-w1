@@ -1,0 +1,8 @@
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# Pin the rule set so CI is deterministic (independent of ruff's default drift).
+select = ["E", "F", "W"]
+ignore = ["E501"]  # long lines are fine (inline HTML/CSS in the dashboard)

@@ -1,0 +1,5 @@
+# Runtime dependencies for the MCP server and web dashboard (w1_core/w1_mcp/w1_web).
+# The BLE characterization scripts additionally need `bleak`.
+tinytuya
+flask
+mcp<2

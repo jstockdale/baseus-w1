@@ -11,7 +11,6 @@ Usage: lan_control.py status [ip]
        lan_control.py set 101 false [ip]
 """
 import json
-import os
 import sys
 import time
 

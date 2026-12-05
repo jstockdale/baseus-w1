@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b6675"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#2f8f66"/>
+    </marker>
+  </defs>
+  <rect width="960" height="500" rx="14" fill="#0f1115"/>
+
+  <!-- title -->
+  <text x="34" y="44" fill="#e6e8ec" font-size="22" font-weight="700">Baseus W1 — everything local</text>
+  <text x="34" y="68" fill="#8b93a1" font-size="14">No Baseus cloud, no phone. The camera, your LAN, and your own machine.</text>
+
+  <!-- bypassed cloud -->
+  <g>
+    <rect x="648" y="26" width="278" height="56" rx="10" fill="#14161c" stroke="#333a46" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="787" y="50" text-anchor="middle" fill="#6b7280" font-size="13" font-weight="600">Baseus / Tuya cloud  ·  iOS app</text>
+    <text x="787" y="69" text-anchor="middle" fill="#9a5b5b" font-size="12">✕  not required at runtime</text>
+  </g>
+
+  <!-- camera -->
+  <g>
+    <rect x="34" y="150" width="190" height="118" rx="12" fill="#161922" stroke="#2b3442" stroke-width="1.5"/>
+    <circle cx="129" cy="196" r="22" fill="none" stroke="#4b6ea0" stroke-width="2.5"/>
+    <circle cx="129" cy="196" r="8" fill="#4b6ea0"/>
+    <text x="129" y="240" text-anchor="middle" fill="#e6e8ec" font-size="15" font-weight="600">Baseus W1</text>
+    <text x="129" y="258" text-anchor="middle" fill="#8b93a1" font-size="12">Tuya · Axera AX620Q</text>
+  </g>
+
+  <!-- RTSP proxy -->
+  <g>
+    <rect x="430" y="140" width="188" height="110" rx="12" fill="#161922" stroke="#2b3442" stroke-width="1.5"/>
+    <text x="524" y="178" text-anchor="middle" fill="#e6e8ec" font-size="15" font-weight="600">MediaMTX</text>
+    <text x="524" y="200" text-anchor="middle" fill="#8b93a1" font-size="12">auth proxy · :8555</text>
+    <text x="524" y="219" text-anchor="middle" fill="#8b93a1" font-size="12">enforced password</text>
+    <text x="524" y="238" text-anchor="middle" fill="#8b93a1" font-size="12">pulls camera on demand</text>
+  </g>
+
+  <!-- consumers -->
+  <g>
+    <rect x="726" y="120" width="200" height="200" rx="12" fill="#13161d" stroke="#2b3442" stroke-width="1.5"/>
+    <text x="826" y="146" text-anchor="middle" fill="#8b93a1" font-size="11" letter-spacing="0.08em">CO-WORK SURFACES</text>
+    <rect x="742" y="158" width="168" height="44" rx="8" fill="#161922" stroke="#333a46"/>
+    <text x="826" y="176" text-anchor="middle" fill="#e6e8ec" font-size="13" font-weight="600">MCP server ↔ Claude</text>
+    <text x="826" y="192" text-anchor="middle" fill="#8b93a1" font-size="11">w1_mcp.py</text>
+    <rect x="742" y="210" width="168" height="44" rx="8" fill="#161922" stroke="#333a46"/>
+    <text x="826" y="228" text-anchor="middle" fill="#e6e8ec" font-size="13" font-weight="600">Web dashboard</text>
+    <text x="826" y="244" text-anchor="middle" fill="#8b93a1" font-size="11">snapshot · live · recordings</text>
+    <rect x="742" y="262" width="168" height="44" rx="8" fill="#161922" stroke="#333a46"/>
+    <text x="826" y="280" text-anchor="middle" fill="#e6e8ec" font-size="13" font-weight="600">RTSP player</text>
+    <text x="826" y="296" text-anchor="middle" fill="#8b93a1" font-size="11">VLC / ffmpeg</text>
+  </g>
+
+  <!-- video spine: camera -> proxy -> consumers -->
+  <line x1="224" y1="196" x2="426" y2="196" stroke="#2f8f66" stroke-width="2" marker-end="url(#arrg)"/>
+  <text x="325" y="186" text-anchor="middle" fill="#8fe7c2" font-size="12" font-weight="600">DP 250 local RTSP</text>
+  <text x="325" y="214" text-anchor="middle" fill="#6b7a74" font-size="11">:8554 · HEVC 4K</text>
+  <line x1="618" y1="196" x2="722" y2="196" stroke="#2f8f66" stroke-width="2" marker-end="url(#arrg)"/>
+
+  <!-- control branch -->
+  <path d="M110 268 L110 352" stroke="#5b6675" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+  <g>
+    <rect x="34" y="356" width="400" height="86" rx="12" fill="#161922" stroke="#2b3442" stroke-width="1.5"/>
+    <text x="54" y="384" fill="#e6e8ec" font-size="15" font-weight="600">LAN control</text>
+    <text x="54" y="404" fill="#8b93a1" font-size="12">tinytuya · port 6668 · device local_key</text>
+    <text x="54" y="424" fill="#8b93a1" font-size="12">privacy · night vision · siren · volume · LED · motion · record</text>
+  </g>
+
+  <!-- pairing branch (WIP) -->
+  <path d="M190 268 C 300 320, 430 320, 500 352" stroke="#4a5160" stroke-width="2" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+  <g>
+    <rect x="466" y="356" width="280" height="86" rx="12" fill="#14161c" stroke="#333a46" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="486" y="384" fill="#c7ccd4" font-size="15" font-weight="600">Linux BLE pairing</text>
+    <text x="486" y="404" fill="#8b93a1" font-size="12">service 0xFD50 — onboard a factory-reset</text>
+    <text x="486" y="424" fill="#8b93a1" font-size="12">unit with no phone · in progress</text>
+  </g>
+</svg>

@@ -3,6 +3,8 @@
 Local, cloud-free access to **Baseus Security PrimeSentinel W1** (Tuya-platform) cameras from
 Linux — stream, control, record, and co-work on the video with an AI assistant, all over your LAN.
 
+![Architecture: the camera's local RTSP and LAN control feed an MCP server, a web dashboard, and any RTSP player — the Baseus/Tuya cloud and the phone app are bypassed](docs/img/architecture.svg)
+
 ## What it does
 - **Live video, no cloud.** The W1 has a built-in local RTSP server (datapoint 250). Enable it and
   the camera serves `rtsp://<ip>:8554/axstream0` (HEVC 4K) — standard RTSP, plays anywhere.
@@ -14,8 +16,14 @@ Linux — stream, control, record, and co-work on the video with an AI assistant
 - **MCP server** (`w1_mcp.py`) — lets an MCP client such as Claude *see through* and operate the
   camera: `camera_snapshot`, `camera_record`, `camera_status`, `camera_set`, `camera_rtsp`,
   `list_cameras`. See [`docs/mcp.md`](docs/mcp.md).
-- **Web dashboard** (`w1_web.py`) — live snapshot, status, control buttons, the command audit log,
-  and a recordings list.
+- **Web dashboard** (`w1_web.py`) — a live view (snapshot or a true **MJPEG live stream** that plays
+  in any browser), status, control buttons, recordings with **in-browser playback** (recordings are
+  archived as HEVC `.mkv` and transcoded to H.264 MP4 on demand for Chrome/Firefox), and the shared
+  command audit log. Served on `http://localhost:8099`.
+
+![The web dashboard: live view, camera status, control toggles, recordings with inline playback, and the MCP/web command audit log](docs/img/dashboard.png)
+
+> The live panel above is a placeholder — the real view is whatever your camera sees.
 
 ## Layout
 | path | what |

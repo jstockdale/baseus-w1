@@ -135,6 +135,42 @@ def snapshot_bytes(camera=""):
             os.unlink(path)
 
 
+def mjpeg_stream(camera="", fps=8, height=720, boundary="w1frame"):
+    """Yield a live multipart/x-mixed-replace MJPEG stream from the camera.
+
+    ffmpeg decodes the camera's HEVC and re-encodes to motion-JPEG, which plays
+    live in a plain <img> in every browser (Chrome + Firefox). The ffmpeg process
+    is killed when the client disconnects (the generator is closed)."""
+    d, c = _dev(camera)
+    _ensure_rtsp(d, c)
+    url = rtsp_url(c)
+    p = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+         "-an", "-vf", f"fps={fps},scale=-2:{height}", "-q:v", "6",
+         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+    )
+    head = b"--" + boundary.encode() + b"\r\nContent-Type: image/jpeg\r\nContent-Length: "
+    buf = b""
+    try:
+        while True:
+            chunk = p.stdout.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            while True:
+                soi = buf.find(b"\xff\xd8")
+                eoi = buf.find(b"\xff\xd9", soi + 2) if soi != -1 else -1
+                if soi == -1 or eoi == -1:
+                    break
+                frame = buf[soi:eoi + 2]
+                buf = buf[eoi + 2:]
+                yield head + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n"
+    finally:
+        p.kill()
+        p.wait()
+
+
 def record_clip(seconds=10, camera=""):
     seconds = max(1, min(int(seconds), 300))
     d, c = _dev(camera)
