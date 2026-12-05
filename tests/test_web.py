@@ -53,6 +53,15 @@ def test_set_writes_audit(client, monkeypatch):
     assert logged, "a web-sourced audit entry should be written"
 
 
+def test_source_attribution(client, monkeypatch):
+    monkeypatch.setattr(core, "set_setting", lambda s, v, camera="": (True, True))
+    seen = []
+    monkeypatch.setattr(core, "write_audit", lambda tool, args, ok, result, source: seen.append(source))
+    client.post("/api/set", json={"setting": "led", "value": "on"})                        # no header
+    client.post("/api/set", json={"setting": "led", "value": "on"}, headers={"X-W1-Actor": "dashboard"})
+    assert seen == ["api", "web"]   # direct call = agent, dashboard header = human
+
+
 def test_record_route(client, monkeypatch):
     monkeypatch.setattr(core, "record_clip", lambda secs: ("/x/w1-ts.mkv", 2048))
     monkeypatch.setattr(core, "write_audit", lambda *a, **k: None)

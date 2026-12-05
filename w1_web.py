@@ -77,7 +77,7 @@ class MotionMonitor:
                     self._on_motion(score)
         except Exception as e:  # noqa: BLE001
             self.error = str(e)
-            core.write_audit("motion_monitor", {}, False, f"stopped: {e}", "web")
+            core.write_audit("motion_monitor", {}, False, f"stopped: {e}", "system")
         self.running = False
 
     def _on_motion(self, score):
@@ -101,7 +101,7 @@ class MotionMonitor:
         self.events.appendleft(ev)
         got_clip = ev["clip"] and not str(ev["clip"]).startswith("error")
         core.write_audit("motion", {"score": round(score, 3)}, True,
-                         "motion detected" + (f" + clip {ev['clip']}" if got_clip else ""), "web")
+                         "motion detected" + (f" + clip {ev['clip']}" if got_clip else ""), "system")
 
 
 monitor = MotionMonitor()
@@ -151,7 +151,7 @@ PAGE = """<!doctype html>
  main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;padding:16px;max-width:1200px;margin:0 auto}
  .card{background:#161922;border:1px solid #262b36;border-radius:10px;padding:14px}
  .card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#8b93a1;margin:0 0 10px}
- img#snap{width:100%;border-radius:8px;background:#000;display:block;aspect-ratio:16/9;object-fit:cover}
+ img#snap{width:100%;border-radius:8px;background:#000;display:block;aspect-ratio:16/9;object-fit:cover;cursor:zoom-in}
  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
  .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:13px}
  .grid b{color:#aab2c0;font-weight:500}
@@ -164,6 +164,7 @@ PAGE = """<!doctype html>
  td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #20242e;vertical-align:top}
  th{color:#8b93a1;font-weight:500}
  .bad{color:#f87171}.ok{color:#8b93a1}.src{color:#6b7280}
+ .who-human{color:#60a5fa;font-weight:600}.who-agent{color:#c084fc;font-weight:600}.who-system{color:#f59e0b;font-weight:600}
  a{color:#60a5fa}
  .muted{color:#6b7280;font-size:12px}
  label{display:inline-flex;align-items:center;gap:6px}
@@ -174,16 +175,26 @@ PAGE = """<!doctype html>
  button.dz{background:#2a1618;border-color:#5b2a2f;color:#f3b0b0}
  button.dz:hover{background:#3a1d20}
  #motionbanner{display:none;background:#5b2a2f;color:#ffd9dc;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-weight:600}
- .mthumb{width:64px;height:36px;object-fit:cover;border-radius:4px;background:#000;vertical-align:middle}
+ .mthumb{width:64px;height:36px;object-fit:cover;border-radius:4px;background:#000;vertical-align:middle;cursor:pointer}
+ .mthumb:hover{outline:2px solid #3a4658}
+ #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:50;align-items:center;justify-content:center;padding:24px}
+ #modal.show{display:flex}
+ .modal-box{position:relative;max-width:min(1100px,95vw);max-height:92vh;background:#161922;border:1px solid #262b36;border-radius:12px;padding:12px}
+ .modal-box img{max-width:100%;max-height:78vh;border-radius:8px;display:block;background:#000}
+ .modal-cap{margin-top:10px;color:#aab2c0;font-size:13px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+ .modal-x{position:absolute;top:-13px;right:-13px;background:#232834;border:1px solid #333a49;color:#e6e8ec;border-radius:50%;width:30px;height:30px;cursor:pointer;font-size:13px;line-height:1}
+ .modal-fs{position:absolute;top:-13px;right:28px;background:#232834;border:1px solid #333a49;color:#e6e8ec;border-radius:15px;height:30px;padding:0 12px;cursor:pointer;font-size:12px}
+ img#snap:fullscreen,#modalimg:fullscreen{width:100vw;height:100vh;object-fit:contain;background:#000;cursor:default}
 </style></head><body>
 <header><span class="dot" id="live"></span><h1 id="title">W1 Camera</h1><span class="muted" id="ip"></span>
  <span style="margin-left:auto" class="muted" id="clock"></span></header>
 <main>
  <div>
   <div class="card"><h2>Live</h2>
-   <img id="snap" alt="snapshot">
+   <img id="snap" alt="snapshot" onclick="theater()" title="click for theater view">
    <div class="row" style="margin-top:10px">
     <button id="livebtn" onclick="toggleLive()">▶ Live</button>
+    <button onclick="fs('snap')" title="Full screen">⛶</button>
     <button onclick="snap()">⟳ Refresh</button>
     <label><input type="checkbox" id="auto" checked> auto</label>
     <span style="margin-left:auto"></span>
@@ -251,6 +262,14 @@ PAGE = """<!doctype html>
   </div>
  </div>
 </main>
+<div id="modal" onclick="if(event.target.id==='modal')closeModal()">
+ <div class="modal-box">
+  <button class="modal-x" onclick="closeModal()">✕</button>
+  <button class="modal-fs" onclick="fs('modalimg')" title="Full screen">⛶ Full screen</button>
+  <img id="modalimg" alt="snapshot">
+  <div class="modal-cap"><span id="modalcap"></span><span id="modalclip"></span></div>
+ </div>
+</div>
 <script>
 const TOGGLES=[["privacy","Privacy"],["mic","Mic"],["led","LED"],["flip","Flip"],["motion","Motion"],
  ["recording","Record"],["siren","Siren"],["humanoid_filter","Human only"],["object_outline","Outline"],["rtsp_enabled","Local RTSP"]];
@@ -261,7 +280,14 @@ function renderToggles(id,list){const t=document.getElementById(id);t.innerHTML=
  for(const [k,lbl] of list){const on=isOn(k);
   t.innerHTML+=`<button class="${on?'on':''}" onclick="toggle('${k}',${!on})">${lbl}: ${on?'on':'off'}</button>`}}
 async function j(u,o){const r=await fetch(u,o);return r.json()}
+async function jpost(u,b){return j(u,{method:'POST',headers:{'Content-Type':'application/json','X-W1-Actor':'dashboard'},body:JSON.stringify(b)})}
 function fmt(v){return v===true?"on":v===false?"off":(v==null?"—":v)}
+function actor(s){
+ if(s==='web')return '<span class="who-human">you</span>';
+ if(s==='mcp')return '<span class="who-agent">agent</span> <span class="muted">mcp</span>';
+ if(s==='api')return '<span class="who-agent">agent</span> <span class="muted">api</span>';
+ if(s==='system')return '<span class="who-system">motion</span>';
+ return s||'';}
 async function load(){
  try{S=await j('/api/status')}catch(e){document.getElementById('live').className='dot off';return}
  document.getElementById('live').className='dot on';
@@ -284,11 +310,11 @@ async function load(){
  const sd=S.sd||{};document.getElementById('sdinfo').textContent=sd.total_gb?`SD: ${sd.free_gb} GB free of ${sd.total_gb} GB`:'SD: n/a';
 }
 async function toggle(k,val){
- if(k==='rtsp_enabled'){await j('/api/rtsp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:val})})}
+ if(k==='rtsp_enabled'){await jpost('/api/rtsp',{enable:val})}
  else if(k==='osd'){await setv('osd',val?'1':'0')}
  else{await setv(k,val?'on':'off')}
  load()}
-async function setv(setting,value){await j('/api/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({setting,value})});load();loadAudit()}
+async function setv(setting,value){await jpost('/api/set',{setting,value});load();loadAudit()}
 async function reboot(){if(!confirm('Reboot the camera now? It will go offline for ~30 seconds.'))return;
  await setv('reboot','on');alert('Reboot command sent.')}
 async function formatSd(){if(!confirm('FORMAT the SD card? This permanently ERASES all footage on the card and cannot be undone.'))return;
@@ -305,12 +331,12 @@ function toggleLive(){
 async function record(){
  const s=document.getElementById('recsecs').value; const m=document.getElementById('recmsg');
  m.textContent='recording '+s+'s…';
- try{const r=await j('/api/record',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:+s})});
+ try{const r=await jpost('/api/record',{seconds:+s});
    m.textContent=r.error?('error: '+r.error):('saved '+r.file+' ('+Math.round(r.size/1024)+' KB)')}
  catch(e){m.textContent='error'}
  loadRecs();loadAudit()}
 async function loadAudit(){const a=await j('/api/audit');const b=document.querySelector('#audit tbody');b.innerHTML='';
- for(const e of a){b.innerHTML+=`<tr><td>${(e.ts||'').replace('T',' ').slice(5)}</td><td class="src">${e.source||''}</td>`+
+ for(const e of a){b.innerHTML+=`<tr><td>${(e.ts||'').replace('T',' ').slice(5)}</td><td>${actor(e.source)}</td>`+
    `<td>${e.tool} ${e.args&&Object.keys(e.args).length?JSON.stringify(e.args):''}</td>`+
    `<td class="${e.ok?'ok':'bad'}">${(e.result||'').slice(0,60)}</td></tr>`}}
 function play(name){
@@ -335,15 +361,32 @@ async function loadMotion(){let m;try{m=await j('/api/motion')}catch(e){return}
  if(evs.length){const latest=evs[0].ts;
   if(_lastMotion&&latest!==_lastMotion&&MON)flashBanner('Motion detected at '+latest.replace('T',' ').slice(11));
   _lastMotion=latest}
- document.querySelector('#motion tbody').innerHTML=evs.length?evs.map(e=>`<tr>`+
-  `<td>${e.thumb?`<img class="mthumb" src="/motion/${e.thumb}">`:''}</td>`+
-  `<td>${(e.ts||'').replace('T',' ').slice(11)}<div class="muted">score ${e.score}</div></td>`+
-  `<td>${e.clip?(String(e.clip).startsWith('error')?`<span class="bad">no clip</span>`:`<button onclick="play('${e.clip}')">▶</button> <a href="/recordings/${encodeURIComponent(e.clip)}">⬇</a>`):''}</td>`+
-  `</tr>`).join(''):'<tr><td class="muted">no events yet</td></tr>'}
+ document.querySelector('#motion tbody').innerHTML=evs.length?evs.map(e=>{
+  const ca=(e.clip&&!String(e.clip).startsWith('error'))?`'${e.clip}'`:'null';
+  const thumb=e.thumb?`<img class="mthumb" src="/motion/${e.thumb}" title="click to enlarge" onclick="openMotion('${e.thumb}','${e.ts}',${e.score},${ca})">`:'';
+  const clip=e.clip?(String(e.clip).startsWith('error')?`<span class="bad">no clip</span>`:`<button onclick="play('${e.clip}')">▶</button> <a href="/recordings/${encodeURIComponent(e.clip)}">⬇</a>`):'';
+  return `<tr><td>${thumb}</td><td>${(e.ts||'').replace('T',' ').slice(11)}<div class="muted">score ${e.score}</div></td><td>${clip}</td></tr>`;
+ }).join(''):'<tr><td class="muted">no events yet</td></tr>'}
 async function toggleMon(){
  const body=MON?{enable:false}:{enable:true,auto_record:document.getElementById('monrec').checked,sensitivity:document.getElementById('monsens').value};
- await j('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ await jpost('/api/motion',body);
  loadMotion();loadAudit()}
+function openMotion(thumb,ts,score,clip){
+ document.getElementById('modalimg').src='/motion/'+thumb;
+ document.getElementById('modalcap').textContent=(ts||'').replace('T',' ')+'  ·  motion score '+score;
+ document.getElementById('modalclip').innerHTML=clip?`<button onclick="closeModal();play('${clip}')">▶ Play clip</button> <a href="/recordings/${encodeURIComponent(clip)}">⬇ download</a>`:'';
+ document.getElementById('modal').classList.add('show')}
+function closeModal(){document.getElementById('modal').classList.remove('show');document.getElementById('modalimg').src=''}
+function fs(id){const el=document.getElementById(id);
+ if(document.fullscreenElement){document.exitFullscreen()}
+ else if(el.requestFullscreen){el.requestFullscreen()}
+ else if(el.webkitRequestFullscreen){el.webkitRequestFullscreen()}}
+function theater(){const img=document.getElementById('modalimg');
+ img.src=(LIVE?'/api/stream?t=':'/api/snapshot?t=')+Date.now();
+ document.getElementById('modalcap').textContent=LIVE?'Live stream':'Snapshot — hit ▶ Live for live video, or ⛶ for full screen';
+ document.getElementById('modalclip').innerHTML='';
+ document.getElementById('modal').classList.add('show')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 function tick(){document.getElementById('clock').textContent=new Date().toLocaleTimeString()}
 snap();load();loadAudit();loadRecs();loadMotion();tick();
 setInterval(tick,1000);
@@ -376,7 +419,7 @@ def api_snapshot():
 @app.get("/api/stream")
 def api_stream():
     """Live MJPEG stream (multipart/x-mixed-replace) — plays in a plain <img>."""
-    core.write_audit("camera_stream", {}, True, "live stream opened", "web")
+    core.write_audit("camera_stream", {}, True, "live stream opened", _source())
     return Response(
         core.mjpeg_stream(),
         mimetype="multipart/x-mixed-replace; boundary=w1frame",
@@ -388,16 +431,22 @@ def _body():
     return request.get_json(silent=True) or request.form
 
 
+def _source():
+    """Who made this HTTP call: 'web' = the dashboard UI (a human clicking),
+    'api' = a direct API caller (the connected agent / a script)."""
+    return "web" if request.headers.get("X-W1-Actor") == "dashboard" else "api"
+
+
 @app.post("/api/set")
 def api_set():
     b = _body()
     setting, value = b.get("setting"), b.get("value")
     try:
         v, ok = core.set_setting(setting, value)
-        core.write_audit("camera_set", {"setting": setting, "value": value}, True, f"set {setting} -> {v}", "web")
+        core.write_audit("camera_set", {"setting": setting, "value": value}, True, f"set {setting} -> {v}", _source())
         return jsonify({"ok": ok, "setting": setting, "value": v})
     except Exception as e:  # noqa: BLE001
-        core.write_audit("camera_set", {"setting": setting, "value": value}, False, f"ERROR: {e}", "web")
+        core.write_audit("camera_set", {"setting": setting, "value": value}, False, f"ERROR: {e}", _source())
         return jsonify({"error": str(e)}), 400
 
 
@@ -405,7 +454,7 @@ def api_set():
 def api_rtsp():
     en = str(_body().get("enable")).strip().lower() in ("1", "true", "on", "yes")
     on, url = core.set_rtsp(en)
-    core.write_audit("camera_rtsp", {"enable": en}, True, f"rtsp {'on' if on else 'off'}", "web")
+    core.write_audit("camera_rtsp", {"enable": en}, True, f"rtsp {'on' if on else 'off'}", _source())
     return jsonify({"enabled": on, "url": url})
 
 
@@ -414,10 +463,10 @@ def api_record():
     secs = int(_body().get("seconds") or 10)
     try:
         path, size = core.record_clip(secs)
-        core.write_audit("camera_record", {"seconds": secs}, True, f"{os.path.basename(path)} ({size // 1024} KB)", "web")
+        core.write_audit("camera_record", {"seconds": secs}, True, f"{os.path.basename(path)} ({size // 1024} KB)", _source())
         return jsonify({"file": os.path.basename(path), "size": size})
     except Exception as e:  # noqa: BLE001
-        core.write_audit("camera_record", {"seconds": secs}, False, f"ERROR: {e}", "web")
+        core.write_audit("camera_record", {"seconds": secs}, False, f"ERROR: {e}", _source())
         return jsonify({"error": str(e)}), 500
 
 
@@ -447,10 +496,10 @@ def api_motion_set():
         )
         core.write_audit("motion_monitor",
                          {"auto_record": monitor.auto_record, "sensitivity": monitor.sensitivity},
-                         True, "monitoring started", "web")
+                         True, "monitoring started", _source())
     else:
         monitor.stop()
-        core.write_audit("motion_monitor", {}, True, "monitoring stopped", "web")
+        core.write_audit("motion_monitor", {}, True, "monitoring stopped", _source())
     return jsonify(monitor.state())
 
 
