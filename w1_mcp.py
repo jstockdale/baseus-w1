@@ -70,7 +70,16 @@ def camera_status(camera: str = "") -> str:
 @mcp.tool()
 @audited("camera_set")
 def camera_set(setting: str, value: str, camera: str = "") -> str:
-    """Change a setting: privacy|led|flip|nightvision|motion|recording|siren|volume."""
+    """Change a camera setting. value: on/off, a number, or an enum value.
+
+    Toggles: privacy, led, flip, motion, recording, siren, mic, humanoid_filter,
+      object_outline, motion_zones, pet_detection, vehicle_detection, osd.
+    Levels: volume (1-100), siren_volume (0-100), motion_sensitivity (0|1|2),
+      record_mode (1=event|2=continuous), auto_delete_day (-1=off, else days).
+    Actions (value ignored): reboot, format_sd (ERASES the SD card).
+    nightvision (auto|ir_mode|color_mode) is accepted but ignored by this unit's
+    firmware — it stays on auto.
+    """
     try:
         v, ok = core.set_setting(setting, value, camera)
     except ValueError as e:
