@@ -186,11 +186,11 @@ PAGE = """<!doctype html>
  #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:50;align-items:center;justify-content:center;padding:24px}
  #modal.show{display:flex}
  .modal-box{position:relative;max-width:min(1100px,95vw);max-height:92vh;background:#161922;border:1px solid #262b36;border-radius:12px;padding:12px}
- .modal-box img{max-width:100%;max-height:78vh;border-radius:8px;display:block;background:#000}
+ .modal-box img,.modal-box video{max-width:100%;max-height:78vh;border-radius:8px;display:block;background:#000}
  .modal-cap{margin-top:10px;color:#aab2c0;font-size:13px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
  .modal-x{position:absolute;top:-13px;right:-13px;background:#232834;border:1px solid #333a49;color:#e6e8ec;border-radius:50%;width:30px;height:30px;cursor:pointer;font-size:13px;line-height:1}
  .modal-fs{position:absolute;top:-13px;right:28px;background:#232834;border:1px solid #333a49;color:#e6e8ec;border-radius:15px;height:30px;padding:0 12px;cursor:pointer;font-size:12px}
- img#snap:fullscreen,#modalimg:fullscreen{width:100vw;height:100vh;object-fit:contain;background:#000;cursor:default}
+ img#snap:fullscreen,#modalimg:fullscreen,#modalvid:fullscreen{width:100vw;height:100vh;object-fit:contain;background:#000;cursor:default}
 </style></head><body>
 <header><span class="dot" id="live"></span><h1 id="title">W1 Camera</h1><span class="muted" id="ip"></span>
  <span style="margin-left:auto" class="muted" id="clock"></span></header>
@@ -219,8 +219,11 @@ PAGE = """<!doctype html>
    <div class="muted" id="recmsg"></div>
   </div>
   <div class="card" style="margin-top:16px"><h2>Recordings</h2>
-   <video id="player" controls playsinline style="display:none;width:100%;border-radius:8px;background:#000;margin-bottom:10px"></video>
-   <div class="muted" id="playmsg" style="margin-bottom:8px"></div>
+   <video id="player" controls playsinline style="display:none;width:100%;border-radius:8px;background:#000;margin-bottom:8px"></video>
+   <div class="row" style="margin-bottom:8px">
+    <button id="clipmodalbtn" onclick="clipToModal()" title="Open this clip in a focused overlay" style="display:none">⤢ Modal</button>
+    <span class="muted" id="playmsg"></span>
+   </div>
    <table id="recs"><tbody></tbody></table>
   </div>
   <div class="card" style="margin-top:16px"><h2>Motion monitor</h2>
@@ -280,8 +283,9 @@ PAGE = """<!doctype html>
 <div id="modal" onclick="if(event.target.id==='modal')closeModal()">
  <div class="modal-box">
   <button class="modal-x" onclick="closeModal()">✕</button>
-  <button class="modal-fs" onclick="fs('modalimg')" title="Full screen">⛶ Full screen</button>
+  <button class="modal-fs" onclick="modalFs()" title="Full screen">⛶ Full screen</button>
   <img id="modalimg" alt="snapshot">
+  <video id="modalvid" controls playsinline style="display:none"></video>
   <div class="modal-cap"><span id="modalcap"></span><span id="modalclip"></span></div>
  </div>
 </div>
@@ -354,13 +358,26 @@ async function loadAudit(){const a=await j('/api/audit');const b=document.queryS
  for(const e of a){b.innerHTML+=`<tr><td>${(e.ts||'').replace('T',' ').slice(5)}</td><td>${actor(e.source)}</td>`+
    `<td>${e.tool} ${e.args&&Object.keys(e.args).length?JSON.stringify(e.args):''}</td>`+
    `<td class="${e.ok?'ok':'bad'}">${(e.result||'').slice(0,60)}</td></tr>`}}
+let CURCLIP='';
 function play(name){
+ CURCLIP=name;
  const v=document.getElementById('player'),m=document.getElementById('playmsg');
+ document.getElementById('clipmodalbtn').style.display='';
  m.textContent='loading '+name+' (transcoding to MP4 on first play)…';
  v.style.display='block';v.src='/recordings/'+encodeURIComponent(name)+'/play.mp4';
  v.onloadeddata=()=>{m.textContent='▶ '+name};
  v.onerror=()=>{m.textContent='could not play '+name+' — try the ⬇ download';};
  v.play().catch(()=>{});v.scrollIntoView({behavior:'smooth',block:'nearest'});}
+function clipToModal(){if(CURCLIP)openClip(CURCLIP)}
+function openClip(name){
+ const v=document.getElementById('modalvid'),img=document.getElementById('modalimg');
+ img.style.display='none';img.src='';
+ v.style.display='block';v.src='/recordings/'+encodeURIComponent(name)+'/play.mp4';
+ document.getElementById('modalcap').textContent=name;
+ document.getElementById('modalclip').innerHTML=`<a href="/recordings/${encodeURIComponent(name)}">⬇ download .mkv</a>`;
+ document.getElementById('modal').classList.add('show');
+ v.play().catch(()=>{});}
+function modalFs(){const v=document.getElementById('modalvid');fs(v.style.display!=='none'?'modalvid':'modalimg')}
 async function loadRecs(){const r=await j('/api/recordings');const b=document.querySelector('#recs tbody');b.innerHTML='';
  if(!r.length){b.innerHTML='<tr><td class="muted">none yet</td></tr>';return}
  for(const f of r){b.innerHTML+=`<tr><td>${f.name}</td>`+
@@ -387,11 +404,16 @@ async function toggleMon(){
  await jpost('/api/motion',body);
  loadMotion();loadAudit()}
 function openMotion(thumb,ts,score,clip){
- document.getElementById('modalimg').src='/motion/'+thumb;
+ const v=document.getElementById('modalvid'),img=document.getElementById('modalimg');
+ v.pause();v.removeAttribute('src');v.style.display='none';
+ img.style.display='';img.src='/motion/'+thumb;
  document.getElementById('modalcap').textContent=(ts||'').replace('T',' ')+'  ·  motion score '+score;
- document.getElementById('modalclip').innerHTML=clip?`<button onclick="closeModal();play('${clip}')">▶ Play clip</button> <a href="/recordings/${encodeURIComponent(clip)}">⬇ download</a>`:'';
+ document.getElementById('modalclip').innerHTML=clip?`<button onclick="openClip('${clip}')">▶ Play clip here</button> <a href="/recordings/${encodeURIComponent(clip)}">⬇ download</a>`:'';
  document.getElementById('modal').classList.add('show')}
-function closeModal(){document.getElementById('modal').classList.remove('show');document.getElementById('modalimg').src=''}
+function closeModal(){document.getElementById('modal').classList.remove('show');
+ const img=document.getElementById('modalimg'),v=document.getElementById('modalvid');
+ img.src='';img.style.display='';
+ v.pause();v.removeAttribute('src');v.load();v.style.display='none'}
 function fs(id){const el=document.getElementById(id);
  if(document.fullscreenElement){document.exitFullscreen()}
  else if(el.requestFullscreen){el.requestFullscreen()}
