@@ -83,6 +83,33 @@ features. This is the "custom firmware" escape named in the original plan, now w
   shim (local MQTT + a minimal `/v1.0/.../active` responder) so it binds without the real cloud. If
   cert-auth or the activation shim proves infeasible, fall back to Route C (OpenIPC).
 
+## Network behaviour & TLS posture (measured 2026-12-05, `netlab` hotspot)
+
+We joined a factory-reset W1 to a tablet hotspot (`netlab/netlab.sh`, SSID W1LAB, our DNS + NAT) and
+captured the full onboarding + steady state. Findings:
+
+- **Endpoints**: HTTPS to `a6.tuyaus.com` and `h6-az.iot-dns.com` (activation/config), **MQTT over
+  TLS to `m6.tuyaus.com:8886`** (the persistent cloud link), `ty-us-storage30…s3…amazonaws.com`
+  (HTTPS), NTP to `ntp.aliyun.com` / `cn.pool.ntp.org`. The region (`a6`/`m6`/`h6-az`) follows the
+  `AZ` region code in the activation token we send.
+- **All TLS 1.2**, cipher `0xc02b` (ECDHE-ECDSA-AES128-GCM-SHA256). The camera offers only
+  ECDHE-ECDSA/RSA GCM suites. **No client certificate** is ever sent — there is no mutual TLS at the
+  transport layer (device identity is at the app/BLE layer, not the socket).
+- **The camera validates the server certificate chain.** A transparent intercept (`netlab/mitmlab.sh`,
+  mitmproxy with its own CA, redirecting the camera's 443+8886) was **rejected**: the camera sent
+  `tlsv1 alert unknown ca` and went into connect-retry (the Baseus app shows "failed to connect to
+  server"). Evidence: `netlab/captures/mitm_*/VERDICT.txt`. Whether this is full pinning or standard
+  trust-store validation we can't distinguish without a publicly-trusted cert for a `*.tuyaus.com`
+  name (unobtainable), and it doesn't matter operationally: **any certificate we can mint is
+  rejected.**
+
+**Consequence for a local cloud / MQTT redirect.** We *can* steer the camera anywhere at the DNS/IP
+layer (we own the hotspot's dnsmasq + NAT). What blocks a local Tuya-compatible server (e.g. an MQTT
+broker of our own) is the **server-cert trust check**. To run one, the camera must trust our CA, which
+means getting our CA (or a replacement Tuya CA) **into the rootfs trust store** — i.e. the same
+UART/flash access as the `auth_key` extraction below. So the UART route now unlocks *both* the offline
+session crypto *and* a local cloud. LAN control (6668) and RTSP (8554) are unaffected by any of this.
+
 ## Honest verdict (current evidence, revisit as we learn)
 
 - No-cloud **control**: done.
@@ -94,10 +121,12 @@ features. This is the "custom firmware" escape named in the original plan, now w
 
 ## Set-up-for-success checklist (capture opportunistically while building the cloud pairer)
 
-- [ ] ZC-0 security flag from DEVICE_INFO (decides everything above).
+- [x] ZC-0 security flag from DEVICE_INFO: flag `0x05`, LEGACY regime (no cert-auth forced).
+- [x] Network/TLS posture mapped; server-cert validation confirmed (needs CA in rootfs for a local cloud).
 - [ ] Full advert decode of the never-paired unit (uuid material, protocol major, bound bit).
-- [ ] The exact legacy first-pair key derivation (from our own-token sniffer capture — we hold the
-      token, so the capture is decryptable by us).
+- [x] The legacy session-key derivation: proven. `KEY_5 = MD5(local_key[:6] ‖ srand)` decrypts a
+      real camera frame (see ble-provisioning-protocol.md). The first-pair KEY_2/11 base is the
+      device's manufacturing auth_key (not on the air, not in our cloud) → UART route.
 - [ ] If/when a unit is ever opened: photos of the board, UART pinout, a NAND dump, and the license
       file path/format (values kept off-repo).
 - [ ] Keep a running evidence log; treat every verdict as provisional.
